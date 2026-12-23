@@ -12,6 +12,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from signalwire import AgentBase, AgentServer
 from signalwire.core.function_result import SwaigFunctionResult
+from signalwire.core.semantic_gate import SemanticGate
 from signalwire.rest import RestClient
 from fastapi.responses import JSONResponse
 
@@ -509,6 +510,24 @@ class GinosPizzaAgent(AgentBase):
                 "required": ["size"],
             },
             wait_file="/keyspressing.mp3",
+            # Reachable on the model's first turn, before the customer says a
+            # word, so the model could start a pizza at a size nobody chose.
+            # A decision model checks, before the platform runs it, that the
+            # customer asked for a custom pizza at this size.
+            gates=[SemanticGate(
+                "In `conversation`, has the customer asked for a custom pizza "
+                "(not a named specialty) and chosen the size given as `size` in "
+                "`proposed_function`, each by saying it or by agreeing when Gino "
+                "had just asked them to confirm exactly that, with their most "
+                "recent turn giving the last of the two?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "start_pizza was not run: the customer hasn't chosen a custom pizza at that size."
+                ).back_to_back_functions(False),
+                true_means="The customer asked for a custom pizza and named or confirmed this size, the last of them just now.",
+                false_means="The customer hasn't spoken since being asked, or hasn't given a size, or wants a specialty, or named or agreed to a different size.",
+                id="customer_chose_custom_size",
+            )],
         )
         def start_pizza(args, raw_data):
             logger.info(f"TOOL CALLED: start_pizza args={args}")
@@ -559,6 +578,24 @@ class GinosPizzaAgent(AgentBase):
                 "required": ["specialty_name", "size"],
             },
             wait_file="/keyspressing.mp3",
+            # Reachable on the model's first turn, before the customer says a
+            # word, and it adds a finished pizza to the order in one call. A
+            # decision model checks, before the platform runs it, that the
+            # customer chose this specialty and this size.
+            gates=[SemanticGate(
+                "In `conversation`, has the customer chosen the specialty given as "
+                "`specialty_name` and the size given as `size` in "
+                "`proposed_function`, each by saying it or by agreeing when Gino "
+                "had just asked them to confirm exactly that, with their most "
+                "recent turn giving the last of the two?",
+                threshold=0.8,
+                on_fail=SwaigFunctionResult(
+                    "order_specialty was not run: the customer hasn't chosen that pizza and size."
+                ).back_to_back_functions(False),
+                true_means="The customer named or confirmed this specialty and this size, the last of them just now.",
+                false_means="The customer hasn't spoken since being asked, or hasn't given a size, or named or agreed to a different pizza or size.",
+                id="customer_chose_specialty_size",
+            )],
         )
         def order_specialty(args, raw_data):
             logger.info(f"TOOL CALLED: order_specialty args={args}")
