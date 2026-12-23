@@ -32,6 +32,29 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
+def spoken_result(response):
+    """A function result after which the model must answer in words.
+
+    Without it the model may call another function straight after a result,
+    and some models chain on with nobody speaking: pick the crust themselves,
+    move the order on, place it. back_to_back_functions(False) sends the next
+    request with tool_choice "none", so the result is followed by speech and
+    the next function waits for the customer.
+    """
+    return SwaigFunctionResult(response).back_to_back_functions(False)
+
+
+def chainable_result(response):
+    """A function result the model may follow with another call at once.
+
+    For add/remove functions the customer often asks for several of in one
+    breath ("pepperoni and mushrooms"), one call per item. The chaining
+    setting lasts for the call, so after any spoken_result these turn it
+    back on, or every item after the first would wait for another turn.
+    """
+    return SwaigFunctionResult(response).back_to_back_functions("forever")
+
 # ─────────────────────────────────────────────────────────────────────────────
 # SWML Handler Registration (same pattern as Holy Guacamole)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -257,13 +280,13 @@ class GinosPizzaAgent(AgentBase):
                 "ALWAYS ask what SIZE they want: small (10 inch), medium (12 inch), or large (14 inch)",
                 "IMPORTANT: If they name a specialty (pepperoni, meat lovers, veggie, hawaiian, margherita), use order_specialty with the size",
                 "If they want custom, use start_pizza with the size, which will move to building step",
-                "Do NOT proceed without knowing the size first",
+                "Call order_specialty or start_pizza only with a size the customer has said; if they haven't named one, ask and wait for their answer",
                 "If they only want sides or drinks (no pizza), use order_sides_only",
                 "If they ask about the menu, use show_menu",
             ]) \
             .set_step_criteria("Customer has chosen size and type of pizza") \
             .set_functions(["start_pizza", "order_specialty", "order_sides_only", "show_menu"]) \
-            .set_valid_steps(["choose_crust", "confirming_pizza", "ordering_sides"])
+            .set_valid_steps([])
 
         # CHOOSE CRUST
         ctx.add_step("choose_crust") \
@@ -275,7 +298,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer picks a crust") \
             .set_functions(["select_crust", "cancel_pizza", "cancel_order", "show_menu"]) \
-            .set_valid_steps(["choose_bake", "choose_sauce", "confirming_pizza", "greeting"])
+            .set_valid_steps([])
 
         # CHOOSE BAKE
         ctx.add_step("choose_bake") \
@@ -286,7 +309,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer picks a bake level") \
             .set_functions(["select_bake", "cancel_pizza", "cancel_order"]) \
-            .set_valid_steps(["choose_sauce", "confirming_pizza", "greeting"])
+            .set_valid_steps([])
 
         # CHOOSE SAUCE
         ctx.add_step("choose_sauce") \
@@ -297,7 +320,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer picks a sauce") \
             .set_functions(["select_sauce", "cancel_pizza", "cancel_order"]) \
-            .set_valid_steps(["choose_sauce_amount", "choose_cheese", "confirming_pizza", "greeting"])
+            .set_valid_steps([])
 
         # CHOOSE SAUCE AMOUNT
         ctx.add_step("choose_sauce_amount") \
@@ -309,7 +332,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer picks sauce amount") \
             .set_functions(["select_sauce_amount", "cancel_pizza", "cancel_order"]) \
-            .set_valid_steps(["choose_cheese", "confirming_pizza", "greeting"])
+            .set_valid_steps([])
 
         # CHOOSE CHEESE
         ctx.add_step("choose_cheese") \
@@ -320,7 +343,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer picks a cheese") \
             .set_functions(["select_cheese", "cancel_pizza", "cancel_order"]) \
-            .set_valid_steps(["choose_cheese_amount", "add_toppings", "confirming_pizza", "greeting"])
+            .set_valid_steps([])
 
         # CHOOSE CHEESE AMOUNT
         ctx.add_step("choose_cheese_amount") \
@@ -332,7 +355,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer picks cheese amount") \
             .set_functions(["select_cheese_amount", "cancel_pizza", "cancel_order"]) \
-            .set_valid_steps(["add_toppings", "confirming_pizza", "greeting"])
+            .set_valid_steps([])
 
         # ADD TOPPINGS
         ctx.add_step("add_toppings") \
@@ -349,7 +372,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer says they're done with toppings") \
             .set_functions(["add_topping", "remove_topping", "done_with_toppings", "cancel_pizza", "cancel_order", "show_menu"]) \
-            .set_valid_steps(["add_finishes", "confirming_pizza", "greeting"])
+            .set_valid_steps([])
 
         # ADD FINISHES
         ctx.add_step("add_finishes") \
@@ -362,7 +385,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer is done with finishes") \
             .set_functions(["select_finish", "done_with_pizza", "cancel_pizza", "cancel_order", "show_menu"]) \
-            .set_valid_steps(["confirming_pizza", "greeting"])
+            .set_valid_steps([])
 
         # CONFIRMING PIZZA
         ctx.add_step("confirming_pizza") \
@@ -380,7 +403,7 @@ class GinosPizzaAgent(AgentBase):
             ]) \
             .set_step_criteria("Customer confirms pizza or wants to add sides") \
             .set_functions(["confirm_pizza", "change_pizza_size", "modify_pizza", "add_another_pizza", "order_specialty", "cancel_pizza", "cancel_order", "show_menu"]) \
-            .set_valid_steps(["add_toppings", "confirming_pizza", "ordering_sides", "greeting"])
+            .set_valid_steps([])
 
         # ORDERING SIDES
         ctx.add_step("ordering_sides") \
@@ -397,18 +420,18 @@ class GinosPizzaAgent(AgentBase):
                 "review_order", "finalize_order", "add_another_pizza", "order_specialty",
                 "cancel_order", "show_menu",
             ]) \
-            .set_valid_steps(["choose_crust", "confirming_pizza", "payment", "greeting"])
+            .set_valid_steps([])
 
         # PAYMENT
         ctx.add_step("payment") \
             .add_section("Task", "Process payment and give order number") \
             .add_bullets("Process", [
                 "Tell them the total from ${global_data.order.total}",
-                "Call process_payment to generate the order number",
+                "Once they say they're ready to place the order, call process_payment to generate the order number",
             ]) \
             .set_step_criteria("Payment processed") \
             .set_functions(["process_payment", "cancel_order"]) \
-            .set_valid_steps(["order_complete_pending", "greeting"])
+            .set_valid_steps([])
 
         # ORDER COMPLETE PENDING
         ctx.add_step("order_complete_pending") \
@@ -416,11 +439,11 @@ class GinosPizzaAgent(AgentBase):
             .add_bullets("Process", [
                 "Give them the order number",
                 "Thank them for ordering from Gino's Pizza",
-                "Call complete_order to finish",
+                "When they reply, call complete_order to finish",
             ]) \
             .set_step_criteria("Order completed") \
             .set_functions(["complete_order"]) \
-            .set_valid_steps(["order_complete"])
+            .set_valid_steps([])
 
         # ORDER COMPLETE
         ctx.add_step("order_complete") \
@@ -431,7 +454,7 @@ class GinosPizzaAgent(AgentBase):
                 "If they want another order, use new_order",
             ]) \
             .set_functions(["new_order"]) \
-            .set_valid_steps(["greeting"])
+            .set_valid_steps([])
 
     # ─────────────────────────────────────────────────────────────────────
     # SWAIG Tools
@@ -498,7 +521,7 @@ class GinosPizzaAgent(AgentBase):
             pizza_index = len(order["pizzas"])
             cp["index"] = pizza_index
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"Great! Starting a {SIZES[size]['name']} pizza. What crust would you like? "
                 "We have thin, hand tossed, deep dish, or stuffed crust."
             )
@@ -545,7 +568,7 @@ class GinosPizzaAgent(AgentBase):
 
             pizza = build_specialty(spec_key, size)
             if not pizza:
-                return SwaigFunctionResult(
+                return spoken_result(
                     "I couldn't find that specialty. We have Classic Pepperoni, "
                     "Meat Lover's, Veggie Supreme, Hawaiian, and Margherita."
                 )
@@ -559,7 +582,7 @@ class GinosPizzaAgent(AgentBase):
             cp = None  # no pizza being built
 
             spec_name = SPECIALTIES[spec_key]["name"]
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"One {SIZES[size]['name']} {spec_name} coming right up! "
                 "Your pizza is on the screen. Would you like another pizza, "
                 "or shall we move on to sides and drinks?"
@@ -589,7 +612,7 @@ class GinosPizzaAgent(AgentBase):
             parameters={"type": "object", "properties": {}, "required": []},
         )
         def show_menu(args, raw_data):
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 "Everything's on the menu on your screen! We have sizes from small to large, "
                 "four crust types, various sauces and cheeses, eight topping options, "
                 "plus sides and drinks. Or try one of our specialty pizzas!"
@@ -624,11 +647,11 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: select_crust args={args}")
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return spoken_result("No pizza started yet.")
 
             crust_type = args["crust_type"]
             if crust_type not in CRUSTS:
-                return SwaigFunctionResult(f"We don't have that crust. Options: {', '.join(CRUSTS.keys())}")
+                return spoken_result(f"We don't have that crust. Options: {', '.join(CRUSTS.keys())}")
 
             bake = args.get("bake", "classic")
             cp["crust"] = {"type": crust_type, "bake": bake}
@@ -639,7 +662,7 @@ class GinosPizzaAgent(AgentBase):
             if "bake" in args:
                 # Bake was explicitly provided, skip choose_bake
                 bake_str = " well done" if bake == "well_done" else " classic"
-                result = SwaigFunctionResult(
+                result = spoken_result(
                     f"{crust_name}{bake_str}! Now, what sauce would you like? "
                     "Classic red, spicy red, white alfredo, BBQ, or no sauce?"
                 )
@@ -657,7 +680,7 @@ class GinosPizzaAgent(AgentBase):
                 result.swml_change_step("choose_sauce")
             else:
                 # No bake provided, ask about it
-                result = SwaigFunctionResult(
+                result = spoken_result(
                     f"{crust_name}, great choice! Would you like that classic or well done?"
                 )
                 save_state(result, cp, order, gd)
@@ -686,11 +709,11 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: select_bake args={args}")
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return spoken_result("No pizza started yet.")
 
             bake = args["bake"]
             if not cp.get("crust"):
-                return SwaigFunctionResult("Please select a crust type first.")
+                return spoken_result("Please select a crust type first.")
 
             cp["crust"]["bake"] = bake
 
@@ -699,7 +722,7 @@ class GinosPizzaAgent(AgentBase):
             crust_name = CRUSTS[crust_type]["name"]
             bake_str = " well done" if bake == "well_done" else " classic"
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"{crust_name}{bake_str}! Now, what sauce would you like? "
                 "Classic red, spicy red, white alfredo, BBQ, or no sauce?"
             )
@@ -739,7 +762,7 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: select_sauce args={args}")
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return spoken_result("No pizza started yet.")
 
             sauce_type = args["sauce_type"]
             cp["sauce"] = {"type": sauce_type, "amount": "normal"}
@@ -748,14 +771,14 @@ class GinosPizzaAgent(AgentBase):
             sauce_name = SAUCES.get(sauce_type, {}).get("name", sauce_type)
 
             if sauce_type == "none":
-                result = SwaigFunctionResult(
+                result = spoken_result(
                     "No sauce it is! What cheese would you like? "
                     "Mozzarella, cheddar blend, vegan cheese, or no cheese?"
                 )
                 save_state(result, cp, order, gd)
                 result.swml_change_step("choose_cheese")
             else:
-                result = SwaigFunctionResult(
+                result = spoken_result(
                     f"{sauce_name}, nice! How much - light, normal, or extra?"
                 )
                 save_state(result, cp, order, gd)
@@ -784,11 +807,11 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: select_sauce_amount args={args}")
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return spoken_result("No pizza started yet.")
 
             amount = args["amount"]
             if not cp.get("sauce"):
-                return SwaigFunctionResult("Please select a sauce type first.")
+                return spoken_result("Please select a sauce type first.")
 
             cp["sauce"]["amount"] = amount
             cp["price"] = calculate_pizza_price(cp)
@@ -796,7 +819,7 @@ class GinosPizzaAgent(AgentBase):
             sauce_type = cp["sauce"]["type"]
             sauce_name = SAUCES.get(sauce_type, {}).get("name", sauce_type)
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"{amount} {sauce_name}! What cheese would you like? "
                 "Mozzarella, cheddar blend, vegan cheese, or no cheese?"
             )
@@ -838,7 +861,7 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: select_cheese args={args}")
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return spoken_result("No pizza started yet.")
 
             cheese_type = args["cheese_type"]
             cp["cheese"] = {"type": cheese_type, "amount": "normal"}
@@ -847,7 +870,7 @@ class GinosPizzaAgent(AgentBase):
             cheese_name = CHEESES.get(cheese_type, {}).get("name", cheese_type)
 
             if cheese_type == "none":
-                result = SwaigFunctionResult(
+                result = spoken_result(
                     "No cheese! What toppings would you like?"
                 )
                 save_state(result, cp, order, gd)
@@ -863,7 +886,7 @@ class GinosPizzaAgent(AgentBase):
                 })
                 result.swml_change_step("add_toppings")
             else:
-                result = SwaigFunctionResult(
+                result = spoken_result(
                     f"{cheese_name}! How much - light, normal, or extra?"
                 )
                 save_state(result, cp, order, gd)
@@ -892,11 +915,11 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: select_cheese_amount args={args}")
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return spoken_result("No pizza started yet.")
 
             amount = args["amount"]
             if not cp.get("cheese"):
-                return SwaigFunctionResult("Please select a cheese type first.")
+                return spoken_result("Please select a cheese type first.")
 
             cp["cheese"]["amount"] = amount
             cp["price"] = calculate_pizza_price(cp)
@@ -904,7 +927,7 @@ class GinosPizzaAgent(AgentBase):
             cheese_type = cp["cheese"]["type"]
             cheese_name = CHEESES.get(cheese_type, {}).get("name", cheese_type)
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"{amount} {cheese_name}! Now what toppings would you like?"
             )
             save_state(result, cp, order, gd)
@@ -953,21 +976,21 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: add_topping args={args}")
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return chainable_result("No pizza started yet.")
 
             topping = args["topping"]
             placement = args.get("placement", "full")
             amount = args.get("amount", "normal")
 
             if topping not in TOPPINGS:
-                return SwaigFunctionResult(
+                return chainable_result(
                     f"We don't have {topping}. Options: {', '.join(TOPPINGS.keys())}"
                 )
 
             # Check for duplicate
             for t in cp["toppings"]:
                 if t["name"] == topping and t["placement"] == placement:
-                    return SwaigFunctionResult(f"You already have {TOPPINGS[topping]['name']} on your pizza!")
+                    return chainable_result(f"You already have {TOPPINGS[topping]['name']} on your pizza!")
 
             cp["toppings"].append({"name": topping, "placement": placement, "amount": amount})
             cp["price"] = calculate_pizza_price(cp)
@@ -975,7 +998,7 @@ class GinosPizzaAgent(AgentBase):
             topping_name = TOPPINGS[topping]["name"]
             placement_str = f" on the {placement} half" if placement != "full" else ""
             amount_str = f" ({amount})" if amount != "normal" else ""
-            result = SwaigFunctionResult(
+            result = chainable_result(
                 f"Added {topping_name}{amount_str}{placement_str}! "
                 "Want any more toppings, or are you ready for a finish?"
             )
@@ -1018,19 +1041,19 @@ class GinosPizzaAgent(AgentBase):
         def remove_topping(args, raw_data):
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return chainable_result("No pizza started yet.")
 
             topping = args["topping"]
             original_len = len(cp["toppings"])
             cp["toppings"] = [t for t in cp["toppings"] if t["name"] != topping]
 
             if len(cp["toppings"]) == original_len:
-                return SwaigFunctionResult(f"You don't have {TOPPINGS.get(topping, {}).get('name', topping)} on this pizza.")
+                return chainable_result(f"You don't have {TOPPINGS.get(topping, {}).get('name', topping)} on this pizza.")
 
             cp["price"] = calculate_pizza_price(cp)
 
             topping_name = TOPPINGS.get(topping, {}).get("name", topping)
-            result = SwaigFunctionResult(f"Removed {topping_name} from your pizza.")
+            result = chainable_result(f"Removed {topping_name} from your pizza.")
             save_state(result, cp, order, gd)
 
             emit(result,{
@@ -1054,7 +1077,7 @@ class GinosPizzaAgent(AgentBase):
         def done_with_toppings(args, raw_data):
             logger.info(f"TOOL CALLED: done_with_toppings")
             cp, order, gd = get_state(raw_data)
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 "Bellissimo! Want any extras on top? A parmesan dusting, red pepper flakes, "
                 "oregano sprinkle, or garlic butter drizzle? Or just say done!"
             )
@@ -1088,20 +1111,20 @@ class GinosPizzaAgent(AgentBase):
         def select_finish(args, raw_data):
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza started yet.")
+                return chainable_result("No pizza started yet.")
 
             ft = args["finish_type"]
             if ft not in FINISHES:
-                return SwaigFunctionResult(f"Options: {', '.join(FINISHES.keys())}")
+                return chainable_result(f"Options: {', '.join(FINISHES.keys())}")
 
             if ft in cp["finishes"]:
-                return SwaigFunctionResult(f"Already have {FINISHES[ft]['name']} on this pizza!")
+                return chainable_result(f"Already have {FINISHES[ft]['name']} on this pizza!")
 
             cp["finishes"].append(ft)
             cp["price"] = calculate_pizza_price(cp)
 
             finish_name = FINISHES[ft]["name"]
-            result = SwaigFunctionResult(
+            result = chainable_result(
                 f"Added {finish_name}! Any other finishes, or shall I wrap up this pizza?"
             )
             save_state(result, cp, order, gd)
@@ -1131,7 +1154,7 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: done_with_pizza args={args}")
             cp, order, gd = get_state(raw_data)
             if not cp:
-                return SwaigFunctionResult("No pizza being built right now.")
+                return spoken_result("No pizza being built right now.")
 
             if not cp.get("crust"):
                 cp["crust"] = {"type": "hand_tossed", "bake": "classic"}
@@ -1154,7 +1177,7 @@ class GinosPizzaAgent(AgentBase):
             )
             if len(order["pizzas"]) == 0 and len(cp.get("toppings", [])) == 1:
                 msg += " Want to try our Two Pizza Deal? Two large pizzas for $24.99!"
-            result = SwaigFunctionResult(msg)
+            result = spoken_result(msg)
 
             gd["current_pizza"] = None
             gd["order"] = order
@@ -1183,7 +1206,7 @@ class GinosPizzaAgent(AgentBase):
             cp, order, gd = get_state(raw_data)
             pizza_index = cp.get("index", 0) if cp else 0
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 "No problem, pizza cancelled. Would you like to start a new one?"
             )
             gd["current_pizza"] = None
@@ -1218,7 +1241,7 @@ class GinosPizzaAgent(AgentBase):
             )
             if not order.get("sides"):
                 msg += " How about some garlic knots or breadsticks on the side?"
-            result = SwaigFunctionResult(msg)
+            result = spoken_result(msg)
             save_state(result, cp, order, gd)
             emit(result, {
                 "type": "pizza_confirmed",
@@ -1239,14 +1262,14 @@ class GinosPizzaAgent(AgentBase):
         def modify_pizza(args, raw_data):
             cp, order, gd = get_state(raw_data)
             if not order["pizzas"]:
-                return SwaigFunctionResult("No pizza to modify.")
+                return spoken_result("No pizza to modify.")
 
             # Pop last pizza back into current_pizza
             pizza_index = cp.get("index", len(order["pizzas"]) - 1) if cp else len(order["pizzas"]) - 1
             cp = order["pizzas"].pop()
             order["subtotal"], order["tax"], order["total"] = calculate_order_totals(order)
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 "OK, let's modify that pizza. What toppings would you like to add or remove? "
                 "When you're done, say finished."
             )
@@ -1281,7 +1304,7 @@ class GinosPizzaAgent(AgentBase):
             logger.info(f"TOOL CALLED: change_pizza_size args={args}")
             cp, order, gd = get_state(raw_data)
             if not order["pizzas"]:
-                return SwaigFunctionResult("No pizza to resize.")
+                return spoken_result("No pizza to resize.")
 
             new_size = args["size"]
             pizza = order["pizzas"][-1]
@@ -1289,7 +1312,7 @@ class GinosPizzaAgent(AgentBase):
             pizza["price"] = calculate_pizza_price(pizza)
 
             size_name = SIZES[new_size]["name"]
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"Changed to {size_name}! Does that look good now?"
             )
             save_state(result, cp, order, gd)
@@ -1315,7 +1338,7 @@ class GinosPizzaAgent(AgentBase):
         def add_another_pizza(args, raw_data):
             cp, order, gd = get_state(raw_data)
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 "Let's add another pizza! Would you like one of our specialties - "
                 "Classic Pepperoni, Meat Lover's, Veggie Supreme, Hawaiian, or Margherita? "
                 "Or would you like to build a custom one? And what size - small, medium, or large?"
@@ -1339,7 +1362,7 @@ class GinosPizzaAgent(AgentBase):
         def order_sides_only(args, raw_data):
             logger.info(f"TOOL CALLED: order_sides_only")
             cp, order, gd = get_state(raw_data)
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 "No problem! What sides or drinks can I get you? "
                 "We have breadsticks, garlic knots, wings, salads, and drinks!"
             )
@@ -1381,7 +1404,7 @@ class GinosPizzaAgent(AgentBase):
             qty = args.get("quantity", 1)
 
             if item_key not in SIDES:
-                return SwaigFunctionResult(f"We don't have that. Options: {', '.join(SIDES.keys())}")
+                return chainable_result(f"We don't have that. Options: {', '.join(SIDES.keys())}")
 
             side_info = SIDES[item_key]
 
@@ -1401,7 +1424,7 @@ class GinosPizzaAgent(AgentBase):
             msg = f"Added {qty}x {side_info['name']}! Anything else?"
             if not order.get("drinks"):
                 msg += " Want a drink to go with that?"
-            result = SwaigFunctionResult(msg)
+            result = chainable_result(msg)
             save_state(result, cp, order, gd)
 
             emit(result,{
@@ -1440,9 +1463,9 @@ class GinosPizzaAgent(AgentBase):
             order["sides"] = [s for s in order["sides"] if s["key"] != item_key]
 
             if len(order["sides"]) == original_len:
-                return SwaigFunctionResult("That item isn't in your order.")
+                return chainable_result("That item isn't in your order.")
 
-            result = SwaigFunctionResult(f"Removed {SIDES.get(item_key, {}).get('name', item_key)}.")
+            result = chainable_result(f"Removed {SIDES.get(item_key, {}).get('name', item_key)}.")
             save_state(result, cp, order, gd)
 
             emit(result,{
@@ -1483,7 +1506,7 @@ class GinosPizzaAgent(AgentBase):
             qty = args.get("quantity", 1)
 
             if item_key not in DRINKS:
-                return SwaigFunctionResult(f"We don't have that. Options: {', '.join(DRINKS.keys())}")
+                return chainable_result(f"We don't have that. Options: {', '.join(DRINKS.keys())}")
 
             drink_info = DRINKS[item_key]
 
@@ -1499,7 +1522,7 @@ class GinosPizzaAgent(AgentBase):
                     "quantity": qty,
                 })
 
-            result = SwaigFunctionResult(f"Added {qty}x {drink_info['name']}! Anything else?")
+            result = chainable_result(f"Added {qty}x {drink_info['name']}! Anything else?")
             save_state(result, cp, order, gd)
 
             emit(result,{
@@ -1538,9 +1561,9 @@ class GinosPizzaAgent(AgentBase):
             order["drinks"] = [d for d in order["drinks"] if d["key"] != item_key]
 
             if len(order["drinks"]) == original_len:
-                return SwaigFunctionResult("That drink isn't in your order.")
+                return chainable_result("That drink isn't in your order.")
 
-            result = SwaigFunctionResult(f"Removed {DRINKS.get(item_key, {}).get('name', item_key)}.")
+            result = chainable_result(f"Removed {DRINKS.get(item_key, {}).get('name', item_key)}.")
             save_state(result, cp, order, gd)
 
             emit(result,{
@@ -1563,7 +1586,7 @@ class GinosPizzaAgent(AgentBase):
             cp, order, gd = get_state(raw_data)
             order["subtotal"], order["tax"], order["total"] = calculate_order_totals(order)
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 "Your full order is on the screen. Take a look and let me know if everything's good!"
             )
             save_state(result, cp, order, gd)
@@ -1587,11 +1610,11 @@ class GinosPizzaAgent(AgentBase):
             cp, order, gd = get_state(raw_data)
 
             if not order["pizzas"] and not order["sides"] and not order["drinks"]:
-                return SwaigFunctionResult("Your order is empty! Let's add something first.")
+                return spoken_result("Your order is empty! Let's add something first.")
 
             order["subtotal"], order["tax"], order["total"] = calculate_order_totals(order)
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"Your order total is ${order['total']:.2f}. Ready to place the order?"
             )
             save_state(result, cp, order, gd)
@@ -1618,7 +1641,7 @@ class GinosPizzaAgent(AgentBase):
             order_number = random.randint(100, 999)
             order["order_number"] = order_number
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"Your order number is {order_number}. "
                 "Your pizza will be ready shortly! Thank you for ordering from Gino's Pizza!"
             )
@@ -1644,7 +1667,7 @@ class GinosPizzaAgent(AgentBase):
             cp, order, gd = get_state(raw_data)
             order_number = order.get("order_number", "")
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 f"Order #{order_number} is all set! Thank you for choosing Gino's Pizza. Enjoy!"
             )
             save_state(result, cp, order, gd)
@@ -1669,7 +1692,7 @@ class GinosPizzaAgent(AgentBase):
             gd = (raw_data or {}).get("global_data", {})
             fresh_order = new_order()
 
-            result = SwaigFunctionResult("Order cancelled. Would you like to start a new one?")
+            result = spoken_result("Order cancelled. Would you like to start a new one?")
             gd["current_pizza"] = None
             gd["order"] = fresh_order
             result.update_global_data(gd)
@@ -1693,7 +1716,7 @@ class GinosPizzaAgent(AgentBase):
             gd = (raw_data or {}).get("global_data", {})
             fresh_order = new_order()
 
-            result = SwaigFunctionResult(
+            result = spoken_result(
                 "Welcome back! Ready to build another amazing pizza? "
                 "Would you like a custom pizza or one of our specialties?"
             )
