@@ -71,12 +71,6 @@ def ask_aloud(question):
             .wait_for_user(True))
 
 
-def not_run(reason):
-    """A call that changed nothing because the customer didn't ask for it.
-    The model answers in words before it may call anything else."""
-    return spoken_result(reason)
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # What the customer actually said
 # ─────────────────────────────────────────────────────────────────────────────
@@ -122,9 +116,67 @@ def said_choice(words, key, raw_data, n=2):
     pattern = words.get(key)
     if pattern is None:
         return True
-    if customer_turns(raw_data, 1) and customer_said(_ASKING, raw_data, 1):
+    turns = customer_turns(raw_data, n)
+    if turns is None:
+        return True
+    # A question names options without choosing one, so a name only counts
+    # from a turn that isn't asking: "what's the difference between thin and
+    # hand tossed?" then "yes" has not chosen thin.
+    if re.search(_ASKING, turns[-1]):
         return False
-    return customer_said(pattern, raw_data, n)
+    return any(re.search(pattern, t) and not re.search(_ASKING, t) for t in turns)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Offers: a yes to a question the code asked
+# ─────────────────────────────────────────────────────────────────────────────
+# Speech recognition mangles words ("parmesan dusting" came through as
+# "Arboriginal dusting"), so a choice the customer made can fail the word
+# check. The code then asks about the model's reading, word for word, and
+# remembers what it offered. A yes on the customer's very next turn accepts
+# that one choice. The offer lives in global_data, so this never depends on
+# what the model said or on whether the transcript includes spoken text.
+
+_YES = (r"\b(yes|yeah|yep|yup|ya|sure|ok|okay|correct|right|that one|that'?s it|"
+        r"please|sounds good|uh[- ]?huh|mm[- ]?hmm|absolutely|definitely|perfect|"
+        r"go ahead|do it|exactly)\b")
+_NO = r"\b(no|nope|nah|not|don'?t|wrong|instead|actually)\b"
+# Not sure yet: list the options rather than offer the model's guess.
+_UNSURE = r"\b(not sure|don'?t know|no idea|undecided|can'?t decide|whatever|surprise me|up to you)\b"
+
+
+def customer_turn_count(raw_data):
+    """How many customer turns the transcript holds, or None without one."""
+    log = (raw_data or {}).get("call_log")
+    if not isinstance(log, list):
+        return None
+    return sum(1 for e in log if isinstance(e, dict) and e.get("role") == "user"
+               and isinstance(e.get("content"), str) and e["content"].strip())
+
+
+def offer_accepted(kind, key, raw_data):
+    """Whether the code offered `key` for `kind` on the customer's previous
+    turn and the customer's latest turn is a plain yes."""
+    offer = ((raw_data or {}).get("global_data") or {}).get("offer") or {}
+    count = customer_turn_count(raw_data)
+    if (offer.get("kind") != kind or offer.get("key") != key
+            or count is None or count != offer.get("turn", -2) + 1):
+        return False
+    return customer_said(_YES, raw_data, 1) and not customer_said(_NO, raw_data, 1)
+
+
+def choice_problem(kind, key, name, words, raw_data, options_question):
+    """A result to return instead of applying menu choice `key`, or None when
+    the customer chose it. `name` is how it's read out; `options_question`
+    lists the choices for when the customer is asking about them."""
+    if said_choice(words, key, raw_data) or offer_accepted(kind, key, raw_data):
+        return None
+    if customer_turns(raw_data, 1) and customer_said(_ASKING + "|" + _UNSURE, raw_data, 1):
+        return ask_aloud(options_question)
+    spoken = re.sub(r"\s*\(.*?\)", "", name)
+    return (ask_aloud(f"Just to check, did you want {spoken}?")
+            .update_global_data({"offer": {"kind": kind, "key": key,
+                                           "turn": customer_turn_count(raw_data)}}))
 
 
 SIZE_WORDS = {
@@ -237,11 +289,14 @@ def size_problem(size, raw_data):
     return f"Just to check, did you want a {said} pizza?"
 
 
-def item_problem(key, words, raw_data):
+def item_problem(kind, key, name, words, raw_data):
     """A result to return instead of adding side or drink `key`, or None when
     the customer named it. An item with kinds (soda, wings, salad) needs the
-    kind said; when only the item was named, the kind is asked aloud."""
+    kind said; when only the item was named, the kind is asked aloud.
+    Otherwise the item is offered back by name, and a yes accepts it."""
     group = VARIANT_OF.get(key)
+    if offer_accepted(kind, key, raw_data):
+        return None
     if said_choice(words, key, raw_data):
         if group != "soda" or customer_turns(raw_data, 1) is None or not customer_said(
                 DRINK_WORDS["soda_large" if key == "soda_small" else "soda_small"], raw_data, 1):
@@ -249,7 +304,7 @@ def item_problem(key, words, raw_data):
     if group:
         question, hints = VARIANT_QUESTIONS[group]
         return ask_aloud(question).add_dynamic_hints(list(hints))
-    return not_run("That wasn't added: the customer didn't ask for it. Ask what they'd like.")
+    return choice_problem(kind, key, name, words, raw_data, "What would you like?")
 
 
 def back_to_ordering(result, global_data):
@@ -726,29 +781,6 @@ class GinosPizzaAgent(AgentBase):
                             "remove_drink", "review_order", "cancel_order"]) \
             .set_valid_steps([])
 
-        # ORDER COMPLETE PENDING
-        ctx.add_step("order_complete_pending") \
-            .add_section("Task", "Give the order number and thank the customer") \
-            .add_bullets("Process", [
-                "Give them the order number",
-                "Thank them for ordering from Gino's Pizza",
-                "When they reply, call complete_order to finish",
-            ]) \
-            .set_step_criteria("Order completed") \
-            .set_functions(["complete_order"]) \
-            .set_valid_steps([])
-
-        # ORDER COMPLETE
-        ctx.add_step("order_complete") \
-            .add_section("Task", "Order is complete") \
-            .add_bullets("Process", [
-                "Thank the customer warmly",
-                "Tell them their pizza will be ready soon",
-                "If they want another order, use new_order",
-            ]) \
-            .set_functions(["new_order"]) \
-            .set_valid_steps([])
-
     # ─────────────────────────────────────────────────────────────────────
     # SWAIG Tools
     # ─────────────────────────────────────────────────────────────────────
@@ -956,8 +988,12 @@ class GinosPizzaAgent(AgentBase):
                 return spoken_result("No pizza started yet.")
 
             crust_type = args.get("crust_type")
-            if crust_type not in CRUSTS or not said_choice(CRUST_WORDS, crust_type, raw_data):
-                return ask_aloud("Which crust would you like: thin, hand tossed, deep dish, or stuffed?")
+            q = "Which crust would you like: thin, hand tossed, deep dish, or stuffed?"
+            if crust_type not in CRUSTS:
+                return ask_aloud(q)
+            problem = choice_problem("crust", crust_type, CRUSTS[crust_type]["name"], CRUST_WORDS, raw_data, q)
+            if problem:
+                return problem
             if "bake" in args and not said_choice(BAKE_WORDS, args["bake"], raw_data):
                 args = {k: v for k, v in args.items() if k != "bake"}
 
@@ -1020,8 +1056,12 @@ class GinosPizzaAgent(AgentBase):
                 return spoken_result("No pizza started yet.")
 
             bake = args.get("bake")
-            if bake not in BAKES or not said_choice(BAKE_WORDS, bake, raw_data):
+            if bake not in BAKES:
                 return ask_aloud("Classic or well done?")
+            problem = choice_problem("bake", bake, f"it baked {bake.replace('_', ' ')}", BAKE_WORDS,
+                                     raw_data, "Classic or well done?")
+            if problem:
+                return problem
             if not cp.get("crust"):
                 return spoken_result("Please select a crust type first.")
 
@@ -1075,8 +1115,12 @@ class GinosPizzaAgent(AgentBase):
                 return spoken_result("No pizza started yet.")
 
             sauce_type = args.get("sauce_type")
-            if sauce_type not in SAUCES or not said_choice(SAUCE_WORDS, sauce_type, raw_data):
-                return ask_aloud("Which sauce: classic red, spicy red, white alfredo, BBQ, or no sauce?")
+            q = "Which sauce: classic red, spicy red, white alfredo, BBQ, or no sauce?"
+            if sauce_type not in SAUCES:
+                return ask_aloud(q)
+            problem = choice_problem("sauce", sauce_type, SAUCES[sauce_type]["name"], SAUCE_WORDS, raw_data, q)
+            if problem:
+                return problem
             cp["sauce"] = {"type": sauce_type, "amount": "normal"}
             cp["price"] = calculate_pizza_price(cp)
 
@@ -1122,8 +1166,12 @@ class GinosPizzaAgent(AgentBase):
                 return spoken_result("No pizza started yet.")
 
             amount = args.get("amount")
-            if amount not in SAUCE_AMOUNTS or not said_choice(AMOUNT_WORDS, amount, raw_data):
-                return ask_aloud("How much sauce: light, normal, or extra?")
+            q = "How much sauce: light, normal, or extra?"
+            if amount not in SAUCE_AMOUNTS:
+                return ask_aloud(q)
+            problem = choice_problem("sauce_amount", amount, f"{amount} sauce", AMOUNT_WORDS, raw_data, q)
+            if problem:
+                return problem
             if not cp.get("sauce"):
                 return spoken_result("Please select a sauce type first.")
 
@@ -1178,8 +1226,12 @@ class GinosPizzaAgent(AgentBase):
                 return spoken_result("No pizza started yet.")
 
             cheese_type = args.get("cheese_type")
-            if cheese_type not in CHEESES or not said_choice(CHEESE_WORDS, cheese_type, raw_data):
-                return ask_aloud("Which cheese: mozzarella, cheddar blend, vegan cheese, or no cheese?")
+            q = "Which cheese: mozzarella, cheddar blend, vegan cheese, or no cheese?"
+            if cheese_type not in CHEESES:
+                return ask_aloud(q)
+            problem = choice_problem("cheese", cheese_type, CHEESES[cheese_type]["name"], CHEESE_WORDS, raw_data, q)
+            if problem:
+                return problem
             cp["cheese"] = {"type": cheese_type, "amount": "normal"}
             cp["price"] = calculate_pizza_price(cp)
 
@@ -1234,8 +1286,12 @@ class GinosPizzaAgent(AgentBase):
                 return spoken_result("No pizza started yet.")
 
             amount = args.get("amount")
-            if amount not in CHEESE_AMOUNTS or not said_choice(AMOUNT_WORDS, amount, raw_data):
-                return ask_aloud("How much cheese: light, normal, or extra?")
+            q = "How much cheese: light, normal, or extra?"
+            if amount not in CHEESE_AMOUNTS:
+                return ask_aloud(q)
+            problem = choice_problem("cheese_amount", amount, f"{amount} cheese", AMOUNT_WORDS, raw_data, q)
+            if problem:
+                return problem
             if not cp.get("cheese"):
                 return spoken_result("Please select a cheese type first.")
 
@@ -1304,9 +1360,10 @@ class GinosPizzaAgent(AgentBase):
                 return chainable_result(
                     f"We don't have {topping}. Options: {', '.join(TOPPINGS.keys())}"
                 )
-            if not said_choice(TOPPING_WORDS, topping, raw_data):
-                return not_run(f"add_topping was not run: the customer didn't ask for {TOPPINGS[topping]['name']}. "
-                               "Ask which toppings they'd like.")
+            problem = choice_problem("topping", topping, TOPPINGS[topping]["name"], TOPPING_WORDS, raw_data,
+                                     "Which toppings would you like?")
+            if problem:
+                return problem
             if placement != "full" and not customer_said(r"\b(half|left|right|side)\b", raw_data, 2):
                 placement = "full"
             if amount != "normal" and not said_choice(AMOUNT_WORDS, amount, raw_data):
@@ -1441,9 +1498,10 @@ class GinosPizzaAgent(AgentBase):
             ft = args.get("finish_type")
             if ft not in FINISHES:
                 return chainable_result(f"Options: {', '.join(FINISHES.keys())}")
-            if not said_choice(FINISH_WORDS, ft, raw_data):
-                return not_run(f"select_finish was not run: the customer didn't ask for {FINISHES[ft]['name']}. "
-                               "Ask whether they'd like any finishes, or if the pizza is done.")
+            problem = choice_problem("finish", ft, FINISHES[ft]["name"], FINISH_WORDS, raw_data,
+                                     "Parmesan dusting, red pepper flakes, oregano sprinkle, or garlic butter drizzle?")
+            if problem:
+                return problem
 
             if ft in cp["finishes"]:
                 return chainable_result(f"Already have {FINISHES[ft]['name']} on this pizza!")
@@ -1739,7 +1797,7 @@ class GinosPizzaAgent(AgentBase):
 
             if item_key not in SIDES:
                 return chainable_result(f"We don't have that. Options: {', '.join(SIDES.keys())}")
-            problem = item_problem(item_key, SIDE_WORDS, raw_data)
+            problem = item_problem("side", item_key, SIDES[item_key]["name"], SIDE_WORDS, raw_data)
             if problem:
                 return problem
 
@@ -1845,7 +1903,7 @@ class GinosPizzaAgent(AgentBase):
 
             if item_key not in DRINKS:
                 return chainable_result(f"We don't have that. Options: {', '.join(DRINKS.keys())}")
-            problem = item_problem(item_key, DRINK_WORDS, raw_data)
+            problem = item_problem("drink", item_key, DRINKS[item_key]["name"], DRINK_WORDS, raw_data)
             if problem:
                 return problem
 
@@ -1986,10 +2044,13 @@ class GinosPizzaAgent(AgentBase):
             order_number = random.randint(100, 999)
             order["order_number"] = order_number
 
-            result = spoken_result(
-                f"Your order number is {order_number}. "
-                "Your pizza will be ready shortly! Thank you for ordering from Gino's Pizza!"
-            )
+            goodbye = (f"Your order number is {order_number}. Your pizza will be ready shortly. "
+                       "Thank you for ordering from Gino's Pizza!")
+            # say() is an action, so the whole goodbye plays before hangup()
+            # runs, with no wait for the model to write a reply first.
+            result = SwaigFunctionResult(
+                tool_result=f"Order {order_number} placed. The goodbye is playing and the call will end.",
+                tool_prompt="Say nothing more.")
             save_state(result, cp, order, gd)
 
             emit(result,{
@@ -1997,32 +2058,7 @@ class GinosPizzaAgent(AgentBase):
                 "order_number": order_number,
                 **order_totals_payload(order),
             })
-            result.swml_change_step("order_complete_pending")
-            return result
-
-        # ── complete_order ───────────────────────────────────────────────
-
-        @self.tool(
-            name="complete_order",
-            description="Mark the order as complete",
-            parameters={"type": "object", "properties": {}, "required": []},
-            wait_file="/keyspressing.mp3",
-        )
-        def complete_order(args, raw_data):
-            cp, order, gd = get_state(raw_data)
-            order_number = order.get("order_number", "")
-
-            result = spoken_result(
-                f"Order #{order_number} is all set! Thank you for choosing Gino's Pizza. Enjoy!"
-            )
-            save_state(result, cp, order, gd)
-
-            emit(result,{
-                "type": "order_completed",
-                "order_number": order_number,
-                **order_totals_payload(order),
-            })
-            result.swml_change_step("order_complete")
+            result.say(goodbye).hangup()
             return result
 
         # ── cancel_order ─────────────────────────────────────────────────
@@ -2045,33 +2081,6 @@ class GinosPizzaAgent(AgentBase):
 
             emit(result,{
                 "type": "order_cancelled",
-                **order_totals_payload(fresh_order),
-            })
-            result.swml_change_step("greeting")
-            return result
-
-        # ── new_order ────────────────────────────────────────────────────
-
-        @self.tool(
-            name="new_order",
-            description="Start a completely new order after completing one",
-            parameters={"type": "object", "properties": {}, "required": []},
-            wait_file="/keyspressing.mp3",
-        )
-        def new_order_tool(args, raw_data):
-            gd = (raw_data or {}).get("global_data", {})
-            fresh_order = new_order()
-
-            result = spoken_result(
-                "Welcome back! Ready to build another amazing pizza? "
-                "Would you like a custom pizza or one of our specialties?"
-            )
-            gd["current_pizza"] = None
-            gd["order"] = fresh_order
-            result.update_global_data(gd)
-
-            emit(result,{
-                "type": "new_order",
                 **order_totals_payload(fresh_order),
             })
             result.swml_change_step("greeting")
