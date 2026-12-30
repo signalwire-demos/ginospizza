@@ -222,23 +222,30 @@ def pizza_summary(pizza):
     parts.append(size_info.get("name", pizza.get("size", "Large")))
 
     if pizza.get("crust"):
-        parts.append(CRUSTS.get(pizza["crust"]["type"], {}).get("name", ""))
+        crust = pizza["crust"]
+        bake = " (well done)" if crust.get("bake") == "well_done" else ""
+        parts.append(CRUSTS.get(crust["type"], {}).get("name", "") + bake)
 
-    if pizza.get("sauce") and pizza["sauce"].get("type") != "none":
+    # Every choice the customer made shows here, including "no sauce" and
+    # the amounts, so the panel matches what the agent read back.
+    if pizza.get("sauce"):
         s = pizza["sauce"]
-        amt = f" ({s.get('amount', 'normal')})" if s.get("amount") != "normal" else ""
+        amt = f" ({s.get('amount', 'normal')})" if s.get("amount", "normal") != "normal" and s.get("type") != "none" else ""
         parts.append(SAUCES.get(s["type"], {}).get("name", "") + amt)
 
-    if pizza.get("cheese") and pizza["cheese"].get("type") != "none":
+    if pizza.get("cheese"):
         ch = pizza["cheese"]
-        amt = f" ({ch.get('amount', 'normal')})" if ch.get("amount") != "normal" else ""
+        amt = f" ({ch.get('amount', 'normal')})" if ch.get("amount", "normal") != "normal" and ch.get("type") != "none" else ""
         parts.append(CHEESES.get(ch["type"], {}).get("name", "") + amt)
 
     for t in pizza.get("toppings", []):
-        placement = ""
+        notes = []
+        if t.get("amount", "normal") != "normal":
+            notes.append(t["amount"])
         if t.get("placement") in ("left", "right"):
-            placement = f" ({t['placement']} half)"
-        parts.append(TOPPINGS.get(t["name"], {}).get("name", t["name"]) + placement)
+            notes.append(f"{t['placement']} half")
+        extra = f" ({', '.join(notes)})" if notes else ""
+        parts.append(TOPPINGS.get(t["name"], {}).get("name", t["name"]) + extra)
 
     for f in pizza.get("finishes", []):
         parts.append(FINISHES.get(f, {}).get("name", f))
