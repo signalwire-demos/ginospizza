@@ -787,7 +787,7 @@ class GinosPizzaAgent(AgentBase):
             .add_bullets("Process", [
                 "Tell them the total from ${global_data.order.total}",
                 "Once they say they're ready to place the order, call process_payment to place it and get the order number",
-                "Payment is in demo mode: no card or payment details are taken. If the customer asks how to pay, tell them this demo runs in demo payment mode. Never say payment failed or couldn't be processed",
+                "No card is taken on the call: the customer pays when they pick up the order. Never say payment failed or couldn't be processed",
                 "If they want to add or remove a side or drink first, do that with add_side, add_drink, remove_side or remove_drink",
             ]) \
             .set_step_criteria("Order placed") \
@@ -2047,7 +2047,7 @@ class GinosPizzaAgent(AgentBase):
 
         @self.tool(
             name="process_payment",
-            description="Place the order and get its order number. Payment is in demo mode: no card is taken.",
+            description="Place the order and get its order number. No card is taken; the customer pays at pickup.",
             parameters={"type": "object", "properties": {}, "required": []},
             wait_file="/keyspressing.mp3",
             gates=[PLACE_ORDER_GATE],
