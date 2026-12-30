@@ -783,13 +783,14 @@ class GinosPizzaAgent(AgentBase):
 
         # PAYMENT
         ctx.add_step("payment") \
-            .add_section("Task", "Process payment and give order number") \
+            .add_section("Task", "Place the order and give the order number") \
             .add_bullets("Process", [
                 "Tell them the total from ${global_data.order.total}",
-                "Once they say they're ready to place the order, call process_payment to generate the order number",
+                "Once they say they're ready to place the order, call process_payment to place it and get the order number",
+                "No card is taken on the call: the customer pays when they pick up the order. Never say payment failed or couldn't be processed",
                 "If they want to add or remove a side or drink first, do that with add_side, add_drink, remove_side or remove_drink",
             ]) \
-            .set_step_criteria("Payment processed") \
+            .set_step_criteria("Order placed") \
             .set_functions(["process_payment", "add_side", "add_drink", "remove_side",
                             "remove_drink", "review_order", "cancel_order"]) \
             .set_valid_steps([])
@@ -2015,7 +2016,7 @@ class GinosPizzaAgent(AgentBase):
 
         @self.tool(
             name="finalize_order",
-            description="Lock the order and move to payment",
+            description="Lock the order and read the total before it is placed",
             parameters={"type": "object", "properties": {}, "required": []},
             wait_file="/keyspressing.mp3",
             gates=[DONE_ORDERING_GATE],
@@ -2046,7 +2047,7 @@ class GinosPizzaAgent(AgentBase):
 
         @self.tool(
             name="process_payment",
-            description="Generate an order number and process the payment",
+            description="Place the order and get its order number. No card is taken; the customer pays at pickup.",
             parameters={"type": "object", "properties": {}, "required": []},
             wait_file="/keyspressing.mp3",
             gates=[PLACE_ORDER_GATE],
