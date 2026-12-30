@@ -326,38 +326,51 @@ def back_to_ordering(result, global_data):
 # customer agreeing to a said question: each passes on what the customer
 # says, or on a question the model asked in its own words.
 
-def gate(gate_id, question, true_means, false_means, refused, threshold=0.8):
+def gate(gate_id, question, true_means, false_means, refused, threshold=0.8, ask=None):
+    """`refused` is what the model is told when the gate says no. With `ask`,
+    the code also asks that question aloud, word for word, so the model can't
+    carry on as if the call had run."""
+    if ask:
+        on_fail = (SwaigFunctionResult(
+                       tool_result=refused,
+                       tool_prompt="Wait for the customer's answer. Do not repeat the question.")
+                   .back_to_back_functions("forever")
+                   .say(ask)
+                   .wait_for_user(True))
+    else:
+        on_fail = SwaigFunctionResult(refused).back_to_back_functions(False)
     return SemanticGate(
         question,
         threshold=threshold,
-        on_fail=SwaigFunctionResult(refused).back_to_back_functions(False),
+        on_fail=on_fail,
         true_means=true_means,
         false_means=false_means,
         id=gate_id,
     )
 
 
+# The size is a menu word, checked in code against the transcript
+# (size_problem). These gates ask one thing each: which kind of pizza.
 CUSTOM_SIZE_GATE = gate(
-    "customer_chose_custom_size",
-    "In `conversation`, has the customer asked for a custom pizza (not a named "
-    "specialty) and chosen the size given as `size` in `proposed_function`, "
-    "with their most recent turn giving the last of the two?",
-    "The customer asked for a custom pizza and named this size, the last of them just now.",
-    "The customer hasn't spoken since being asked, or hasn't given a size, or wants a "
-    "specialty, or named a different size.",
-    "start_pizza was not run: the customer hasn't chosen a custom pizza at that size. "
-    "Ask whether they'd like a specialty or a custom pizza, and what size.")
+    "customer_chose_custom",
+    "In `conversation`, has the customer asked for a custom pizza, one they "
+    "build themselves, rather than one of the named specialties?",
+    "The customer said custom, build my own, or that they'll pick the toppings.",
+    "The customer named a specialty, or hasn't said which kind of pizza they want.",
+    "start_pizza was not run: the customer hasn't asked for a custom pizza. "
+    "The question below was asked aloud; wait for the answer.",
+    ask="Would you like to build your own pizza, or one of our specialties?")
 
 SPECIALTY_SIZE_GATE = gate(
-    "customer_chose_specialty_size",
-    "In `conversation`, has the customer chosen the specialty given as "
-    "`specialty_name` and the size given as `size` in `proposed_function`, "
-    "with their most recent turn giving the last of the two?",
-    "The customer named this specialty and this size, the last of them just now.",
-    "The customer hasn't spoken since being asked, or hasn't given a size, or named a "
-    "different pizza or size.",
-    "order_specialty was not run: the customer hasn't chosen that pizza and size. "
-    "Ask which pizza they'd like and what size.")
+    "customer_chose_specialty",
+    "In `conversation`, has the customer asked for the specialty pizza given "
+    "as `specialty_name` in `proposed_function`?",
+    "The customer named this specialty, or said yes to it when it was offered.",
+    "The customer asked for a custom pizza, named a different pizza, or hasn't chosen one.",
+    "order_specialty was not run: the customer hasn't chosen that pizza. "
+    "The question below was asked aloud; wait for the answer.",
+    ask="Which pizza would you like: Classic Pepperoni, Meat Lover's, Veggie Supreme, "
+        "Hawaiian, Margherita, or one you build yourself?")
 
 CANCEL_ORDER_GATE = gate(
     "customer_asked_to_cancel_order",
